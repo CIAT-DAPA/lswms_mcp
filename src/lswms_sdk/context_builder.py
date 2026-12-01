@@ -458,6 +458,8 @@ class ContextBuilder:
     #             if i == "name":
     #                 parts.append(f"Yes, Waterpoints are present in {j.capitalize()} zone")
     #     return "\n".join(parts)
+    # def waterpoint_statistics_zone_summary(self, waterpoints_dict: list[Waterpoints], Zone_name: str) -> str:
+
     def waterpoints_in_zone_summary(self, waterpoints_dict: list[Waterpoints], Zone_name: str) -> str:
         if not waterpoints_dict:
             return self.t("no_zone", Zone_name=Zone_name)

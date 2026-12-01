@@ -12,6 +12,9 @@ import numpy as np
 from typing import Union, List
 import json 
 from collections import OrderedDict
+import logging
+logger = logging.getLogger(__name__)
+
 
 #CachedGet = Callable[..., Awaitable[Any]]
 #GetClient = Callable[..., Awaitable[Any]]
@@ -101,7 +104,9 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
             subseasonal rainfall forecast, precipitation outlook, weather outlook, weekly forecast,week 1, week 2, week 3, or week 4 forecast, forecast for the next four weeks
             Returns the probabilities of Below-Normal, Normal, and Above-Normal rainfall conditions for weeks 1 through 4 at the specified waterpoint.''')
     async def get_subseasonal_forecast(waterpoint_name:str)->str:
+        logger.info(f"Executing get_subseasonal_forecast for waterpoint: {waterpoint_name}")
         wp_data = await client.get_waterpoints()
+        logger.debug("Retrieved %d waterpoints", len(wp_data))
         dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
         matched_dicts = parse_name(dict_data, waterpoint_name)
         
@@ -120,22 +125,25 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
               Returns information on Land Use and Livelihood Dynamics, Demographic Characteristics, Water Use and Management Practices, Agricultural Context, Livestock Systems, and Watershed Description for the specified waterpoint.''')
     async def get_waterpoint_profile(waterpoint_name: str) -> list:
         # Get list of all waterpoints to find the ID by name
-        wp_data = await client.get_waterpoints()
-        
-        # Convert models to dicts for the parse_name utility
-        dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
-        matched_dicts = parse_name(dict_data, waterpoint_name)
-        
-        if not matched_dicts:
-            return ctx.t("no_waterpoint", waterpoint=waterpoint_name)
-        #context_builder will handle the agri_contexts
-        #profile_contexts = ['Water use and management','Demographic characteristics','Location'] 
-        waterpoint_name_db = matched_dicts[0]['name']
-        profile = await client.get_waterpoint_profile(matched_dicts[0]["id"])
-        
-        data = [profile.model_dump()]
-        return ctx.profile_summary(data,waterpoint_name=waterpoint_name_db)
-    
+        try:
+            wp_data = await client.get_waterpoints()
+            logger.debug( "Retrieved %d waterpoints", len(wp_data))
+            # Convert models to dicts for the parse_name utility
+            dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
+            matched_dicts = parse_name(dict_data, waterpoint_name)
+            
+            if not matched_dicts:
+                return ctx.t("no_waterpoint", waterpoint=waterpoint_name)
+            #context_builder will handle the agri_contexts
+            #profile_contexts = ['Water use and management','Demographic characteristics','Location'] 
+            waterpoint_name_db = matched_dicts[0]['name']
+            profile = await client.get_waterpoint_profile(matched_dicts[0]["id"])
+            
+            data = [profile.model_dump()]
+            return ctx.profile_summary(data,waterpoint_name=waterpoint_name_db)
+        except Exception as e:
+            logger.error("Error occurred while fetching waterpoints: %s", e)
+            raise    
     #observation
     @mcp.tool(name="get_daily_observation_series",
               description = "Retrieve daily waterpoint monitoring records for a specified waterpoint, including water depth, scaled depth, rainfall, and evapotranspiration measurements. " \
@@ -308,7 +316,7 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
     async def get_waterpoint_statistics_by_zone(zone_name: str, status: List[str] = ["GOOD","ALERT","WATCH","NEAR DRY"]) -> str:
         # if isinstance(status, str):
         #     status = [status]
-        
+        logger.info(f"Executing get_waterpoint_statistics_by_zone for zone: {zone_name} with status: {status}")
         # Clean the status call        
         cleaned_status = []
         for s in status:

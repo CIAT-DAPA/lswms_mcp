@@ -21,7 +21,7 @@ class WaterpointClient:
         async with WaterpointClient(client_id="...", client_secret="...") as client:
             countries = await client.get_countries()
     """
-
+    logger.info("Initializing WaterpointClient")
     def __init__(self,
                 *,
                 base_url: str = "https://webapi.waterpointsmonitoring.net",
@@ -31,9 +31,12 @@ class WaterpointClient:
         self._http:httpx.AsyncClient | None = None
     async def __aenter__(self)->"WaterpointClient":
         self._http = httpx.AsyncClient(timeout=self._timeout, headers={"Content-Type":"application/json"})
+        
+        logger.info("WaterpointClient initialized")
         return self
     async def __aexit__(self, *_:Any) -> None:
         if self._http is not None:
+            logger.info("Closing WaterpointClient")
             await self._http.aclose()
             self._http = None
 
@@ -69,9 +72,12 @@ class WaterpointClient:
         clean_body = {k: v for k, v in json_body.items() if v is not None}
         
         response = await self._http.post(f"{self.base_url}{path}", json=clean_body)
-        
+        logger.info("Making POST request to %s%s", self.base_url, path)
+
         if response.status_code >= 400:
+            logger.error("API error %s: %s", response.status_code, response.text[:500])
             raise WaterpointAPIError(response.status_code, response.text[:500])
+        
             
         return response.json()
         # Adm1 levels or get zone
@@ -80,11 +86,12 @@ class WaterpointClient:
 
     #Adm1 levels or get woredas
     async def get_adm2_by_adm1_ids(self, adm1  : str | int | Iterable[int]) -> list[Adm2]:
-        
+        logger.info("Retrieving ADM2 data for ADM1 IDs: %s", adm1)
         return TypeAdapter(list[Adm2]).validate_python(await self.get(f"/adm2/{adm1}"))#, adm1=csv(adm1))
 
     async def get_waterpoints(self) -> list[Waterpoints]:
         response_data = await self.get("/waterpoints")
+        logger.info("Retrieved waterpoints data")
         return TypeAdapter(list[Waterpoints]).validate_python(response_data)
     
     async def get_seasonal_forecast(self, waterpoint_id: str)->SeasonalForecast:
@@ -101,6 +108,7 @@ class WaterpointClient:
     async def get_daily_observations(self,waterpoint_id:str)-> list[Monitored]:
         response_data = await self.get(f"/monitored/{waterpoint_id}")
         # return TypeAdapter(list[Monitored]).validate_python(response_data)
+        logger.info("Retrieved daily observations for waterpoint %s", waterpoint_id)
         return TypeAdapter(list[Monitored]).validate_python(response_data)
     
     async def get_current_observations(self,waterpoint_id:str)-> list[Monitored]:
@@ -130,6 +138,7 @@ class WaterpointClient:
             else:
                 return []
         # only one dict is retrived here and model_validate is used 
+        logger.info("Retrieved waterpoint profile for waterpoint %s", waterpoint_id)
         return TypeAdapter(Monitored.validate_python(response_data))
 
            
@@ -147,6 +156,7 @@ async def get_client(base_url: str = "https://webapi.waterpointsmonitoring.net",
         if _client is not None and _client_started:
             return _client
         client = WaterpointClient(base_url=base_url, timeout=timeout)
+        logger.debug("Entering client context")
         await client.__aenter__()
         _client = client
         _client_started = True
@@ -156,6 +166,7 @@ async def get_client(base_url: str = "https://webapi.waterpointsmonitoring.net",
 async def close_client() -> None:
     global _client, _client_started
     if _client is not None and _client_started:
+        logger.debug("Closing WaterpointClient at exit")
         await _client.__aexit__(None, None, None)
         _client = None
         _client_started = False
