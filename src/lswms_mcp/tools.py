@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from ast import pattern
 from typing import Any, Awaitable, Callable
+
+import mcp
 from lswms_sdk.utils import parse_name,date_str,parse_waterpoint_status,parse_zone_name
 from lswms_sdk.lswms_client import  WaterpointClient
 from lswms_sdk.lswms_models import Waterpoints,Monitored,Adm1,Adm2,SubseasonalForecast
@@ -24,12 +26,43 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
     # ═══════════════════════════════════════════════════════════════════════════
     # ADMINISTRATIVE REGIONS AND WATERPOINTS 
     # ═══════════════════════════════════════════════════════════════════════════
+    async def get_status_core(waterpoint_name:str,language:str="en",)->list:
+        print(f"Executing {waterpoint_name}")
+        wp_data = await client.get_waterpoints()
+        dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
+        parsed = parse_name(dict_data, waterpoint_name)
+        if parsed["status"] == "not_found":
+            return ctx.t("no_waterpoint", waterpoint=waterpoint_name)
+        if parsed["status"] == "ambiguous":
+            return f'{{"tell_user": "{parsed["prompt"]}"}}'
+        matched_dicts = parsed["matches"]
+        advisory_data = await client.get_waterpoint_status(matched_dicts[0]["id"])
+        waterpoint_name_db = matched_dicts[0]['name']
+        return advisory_data, waterpoint_name_db
+    
+    async def get_seasonal_forecast_core(waterpoint_name: str) -> tuple[list | None, str | None]:
+        """Retrieve the seasonal rainfall forecast for a specific waterpoint using its name."""
+        wp_data = await client.get_waterpoints()
+        dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
+        parsed = parse_name(dict_data, waterpoint_name)
+
+        if parsed["status"] == "not_found":
+            return None, ctx.t("no_waterpoint", waterpoint=waterpoint_name)
+        if parsed["status"] == "ambiguous":
+            return None, f'{{"tell_user": "{parsed["prompt"]}"}}'
+
+        matched_dicts = parsed["matches"]
+        sesonal_fxt = await client.get_seasonal_forecast(matched_dicts[0]["id"])
+        waterpoint_name_db = matched_dicts[0]["name"]
+        data = [sesonal_fxt.model_dump()]
+        return data, waterpoint_name_db
+    
     @mcp.tool(name="get_districts_with_waterpoints", 
             description="Returns a list of districts within a specified zone where waterpoints are present. This tool helps identify the administrative districts that contain one or more recorded waterpoints in the selected zone")
     async def get_districts_with_waterpoints(zone_name: str) -> str: #
         adm1_data = await client.get_Adm1()
         dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in adm1_data]
-        matched_dicts = parse_name(dict_data,zone_name)
+        matched_dicts = parse_zone_name(dict_data,zone_name)
             
         if not matched_dicts:
             return ctx.t("no_zone", zone_name=zone_name)
@@ -41,12 +74,12 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
 
     @mcp.tool(name="get_waterpoints_by_zone",
             description="Get details of a waterpoints available in the database searched by zone name use this to search for status of waterpoints in a zone")
-    async def get_waterpoints_by_zone(Zone_name: str) -> str: #list[Waterpoints]
+    async def get_waterpoints_by_zone(zone_name: str) -> str: #list[Waterpoints]
         wp_data = await client.get_waterpoints() #model list data
         dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
-        matched_dicts = parse_zone_name(dict_data,Zone_name)
+        matched_dicts = parse_zone_name(dict_data,zone_name)
         if not matched_dicts:
-            return [{"Not Found": f"a Zone named '{Zone_name}'"}]
+            return ctx.t("no_zone", zone_name=zone_name)
         # Return structured Pydantic objects 
         data = [Waterpoints(**d) for d in matched_dicts]
         return ctx.waterpoints_in_zone_summary(data,Zone_name=matched_dicts[0]['adm1'])
@@ -63,40 +96,37 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
     async def get_waterpoints_by_district(district_name: str) -> str: #list[Waterpoints]
         wp_data = await client.get_waterpoints() #model list data
         dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
-        matched_dicts = parse_name(dict_data,district_name,district=True)
-        if not matched_dicts:
-            return [{"Not Found": f"a district named '{district_name}'"}]
+        parsed = parse_name(dict_data,district_name,district=True)
+        matched_dicts = parsed["matches"]
+        if parsed["status"] == "not_found":
+            return ctx.t("no_district", district=district_name)
+        if parsed["status"] == "ambiguous":     
+            return f'{{"tell_user": "{parsed["prompt"]}"}}'
         # Return structured Pydantic objects 
         data = [Waterpoints(**d) for d in matched_dicts]
         return ctx.waterpoints_in_district_summary(data,district_name=matched_dicts[0]['adm2'])
     
-    @mcp.tool(name="get_waterpoints_by_name",
-            description="Get a waterpoint available in the database searched by name")
+    @mcp.tool(name="get_waterpoint_by_name",
+            description="Use this tool to retrieve basic information about a waterpoint, including its name, location, coordinates, and area coverage. " \
+            "Prefer this tool for simple queries like tell me about waterpoint 'XX' or where is waterpoint 'XX' or what is the location of waterpoint 'XX'.")
  
     async def get_waterpoints_by_name(waterpoint_name: str) -> str:
         wp_data = await client.get_waterpoints()
-        
-        dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
-        
-        matched_dicts = parse_name(dict_data, waterpoint_name)
-        if not matched_dicts:
-            return ctx.t("no_waterpoint", waterpoint= waterpoint_name)
-        data =[Waterpoints(**d) for d in matched_dicts]
-        return ctx.waterpoint_summary(waterpoint=data)    
+        dict_data = [item.model_dump() if hasattr(item, "model_dump") else item  for item in wp_data ]
+        parsed = parse_name(dict_data, waterpoint_name)
+        if parsed["status"] == "not_found":
+            return ctx.t("no_waterpoint", waterpoint=waterpoint_name)
+        if parsed["status"] == "ambiguous":
+            return f'{{"tell_user": "{parsed["prompt"]}"}}'
+        matched_dicts = parsed["matches"]
+        data = [Waterpoints(**d) for d in matched_dicts]
+        return ctx.waterpoint_summary(waterpoint=data)  
     @mcp.tool(name="get_seasonal_forecast",
             description = '''Retrieve the seasonal rainfall forecast or climate outlook for a specific waterpoint using its name. 
                 Use this tool when the user asks about seasonal forecasts, rainfall outlooks, precipitation outlooks, 
                 climate outlooks, or expected future conditions. Returns the probabilities (0 to 1) of Below-Normal, Normal, and Above-Normal rainfall conditions for the forecast season''')
     async def get_seasonal_forecast(waterpoint_name:str)->str:
-        wp_data = await client.get_waterpoints()
-        dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
-        matched_dicts = parse_name(dict_data, waterpoint_name)
-        
-        if not matched_dicts:
-            return ctx.t("no_waterpoint", waterpoint=waterpoint_name)
-        sesonal_fxt = await client.get_seasonal_forecast(matched_dicts[0]['id'])
-        waterpoint_name_db = matched_dicts[0]['name']
-        data =  [sesonal_fxt.model_dump()]
+        data,waterpoint_name_db= await get_seasonal_forecast_core(waterpoint_name)
         return ctx.seasonal_summary(seasonal=data,waterpoint_name=waterpoint_name_db) 
 
     @mcp.tool(name="get_subseasonal_forecast",
@@ -108,11 +138,15 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
         wp_data = await client.get_waterpoints()
         logger.debug("Retrieved %d waterpoints", len(wp_data))
         dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
-        matched_dicts = parse_name(dict_data, waterpoint_name)
-        
-        if not matched_dicts:
+        parsed = parse_name(dict_data, waterpoint_name)
+
+        if parsed["status"] == "not_found":
             return ctx.t("no_waterpoint", waterpoint=waterpoint_name)
-        
+
+        if parsed["status"] == "ambiguous":    
+            return f'{{"tell_user": "{parsed["prompt"]}"}}'
+        matched_dicts = parsed["matches"]
+
         subseasonal_fxt = await client.get_subseasonal_forecast(matched_dicts[0]['id'])
         waterpoint_name_db = matched_dicts[0]['name']
         data = [subseasonal_fxt.model_dump()]
@@ -130,15 +164,16 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
             logger.debug( "Retrieved %d waterpoints", len(wp_data))
             # Convert models to dicts for the parse_name utility
             dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
-            matched_dicts = parse_name(dict_data, waterpoint_name)
-            
-            if not matched_dicts:
+            parsed = parse_name(dict_data, waterpoint_name)  
+            if parsed["status"] == "not_found":
                 return ctx.t("no_waterpoint", waterpoint=waterpoint_name)
-            #context_builder will handle the agri_contexts
+            if parsed["status"] == "ambiguous":
+                return f'{{"tell_user": "{parsed["prompt"]}"}}'
+            matched_dicts = parsed["matches"]        
+            #context_builder will handle the agri_contexts, some work will require to be done to list in to diffrent tool rather than keepoing all in one.
             #profile_contexts = ['Water use and management','Demographic characteristics','Location'] 
             waterpoint_name_db = matched_dicts[0]['name']
             profile = await client.get_waterpoint_profile(matched_dicts[0]["id"])
-            
             data = [profile.model_dump()]
             return ctx.profile_summary(data,waterpoint_name=waterpoint_name_db)
         except Exception as e:
@@ -158,25 +193,47 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
         end_date = date_str(end_date)
         wp_data = await client.get_waterpoints()
         dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
-        matched_dicts = parse_name(dict_data, waterpoint_name)
-        
-        if not matched_dicts:
-            return ctx.t("no_waterpoint", waterpoint=waterpoint_name)        
+        parsed = parse_name(dict_data, waterpoint_name)
+        if parsed["status"] == "not_found":
+            return ctx.t("no_waterpoint", waterpoint=waterpoint_name)
+        if parsed["status"] == "ambiguous":
+            candidates = parsed["candidates"]
+
+            return f'{{"tell_user": "{parsed["prompt"]}"}}'
+        matched_dicts = parsed["matches"]
         daily_data = await client.get_daily_observations(matched_dicts[0]['id'])
         return ctx.daily_row(daily_data,start_date=start_date,end_date=end_date,waterpoint_name=matched_dicts[0]['name'])       
 
-    @mcp.tool(name="get_waterpoint_climatology",
-              description = "Retrieve the climatology of waterpoint depth, scaled depth, rainfall and evapotranspiration data for a specific waterpoint using the waterpoint name")
-    async def get_waterpoint_climatology(waterpoint_name:str)->dict:
+    @mcp.tool(name="get_seasonal_climatology_summary",
+              description = "Provides a historical climatology summary for a specified waterpoint, including long-term seasonal averages, minimums, and maximums for rainfall and water levels during the major rainy seasons."
+              "Use this tool when the user asks for a climatology summary, historical rainfall and water level averages, or seasonal trends for a specific waterpoint.")
+    async def get_seasonal_climatology_summary(waterpoint_name:str)->dict:
         wp_data = await client.get_waterpoints()
         dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
-        matched_dicts = parse_name(dict_data, waterpoint_name)
-        
-        if not matched_dicts:
-            return ctx.t("no_waterpoint", waterpoint=waterpoint_name)        
+        parsed = parse_name(dict_data, waterpoint_name)
+        if parsed["status"] == "not_found":
+            return ctx.t("no_waterpoint", waterpoint=waterpoint_name)
+        if parsed["status"] == "ambiguous":
+            return f'{{"tell_user": "{parsed["prompt"]}"}}'
+        matched_dicts = parsed["matches"]      
         daily_data = await client.get_daily_observations(matched_dicts[0]['id'])
         #return with details and summary the context_builder will handle this
-        return ctx.climatology_summary(daily_data,waterpoint_name=matched_dicts[0]['name'])       
+        return ctx.seasonal_climatology_summary(daily_data,waterpoint_name=matched_dicts[0]['name'])       
+        # return daily_data_dict
+    @mcp.tool(name="get_monthly_climatology_summary",
+              description = "Provide a historical monthly climatology summary for a specified waterpoint, including long-term averages, minimums, and maximums for rainfall and water levels.")
+    async def get_monthly_climatology_summary(waterpoint_name:str)->dict:
+        wp_data = await client.get_waterpoints()
+        dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
+        parsed = parse_name(dict_data, waterpoint_name)
+        if parsed["status"] == "not_found":
+            return ctx.t("no_waterpoint", waterpoint=waterpoint_name)
+        if parsed["status"] == "ambiguous":
+            return f'{{"tell_user": "{parsed["prompt"]}"}}'
+        matched_dicts = parsed["matches"]      
+        daily_data = await client.get_daily_observations(matched_dicts[0]['id'])
+        #return with details and summary the context_builder will handle this
+        return ctx.monthly_climatology_summary(daily_data,waterpoint_name=matched_dicts[0]['name'])       
         # return daily_data_dict
 
     @mcp.tool(name="get_current_observations",
@@ -184,12 +241,12 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
     async def get_current_observations(waterpoint_name:str)->dict:
         wp_data = await client.get_waterpoints()
         dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
-        matched_dicts = parse_name(dict_data, waterpoint_name)
-        
-        if not matched_dicts:
-        #     # return [{"Not Found": f"waterpoint named '{waterpoint_name}'"}]
-            return ctx.t("no_waterpoint", waterpoint_name)
-        
+        parsed = parse_name(dict_data, waterpoint_name)
+        if parsed["status"] == "not_found":
+            return ctx.t("no_waterpoint", waterpoint=waterpoint_name)
+        if parsed["status"] == "ambiguous":
+            return f'{{"tell_user": "{parsed["prompt"]}"}}'
+        matched_dicts = parsed["matches"]
         latest_data = await client.get_current_observations(matched_dicts[0]['id'])
         waterpoint_name_data = matched_dicts[0]['name']
         #return with the context builder  
@@ -202,13 +259,14 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
             print(f"Executing {waterpoint_name}")
             wp_data = await client.get_waterpoints()
             dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
-            matched_dicts = parse_name(dict_data, waterpoint_name)
-                    
-            if not matched_dicts:
-                return (ctx.t("no_waterpoint", waterpoint=waterpoint_name))
+            parsed = parse_name(dict_data, waterpoint_name)
+            if parsed["status"] == "not_found":
+                return ctx.t("no_waterpoint", waterpoint=waterpoint_name)
+            if parsed["status"] == "ambiguous":
+                return f'{{"tell_user": "{parsed["prompt"]}"}}'
+            matched_dicts = parsed["matches"]
             advisory_data = await client.get_waterpoint_status(matched_dicts[0]["id"])
             waterpoint_name_db = matched_dicts[0]['name']
-
             #TODO return with the context builder with STATUS and ADVISORY contexts
             # return type(advisory_data)
             return ctx.advisory_summary(advisory=advisory_data,waterpoint_name = waterpoint_name_db) 
@@ -216,6 +274,40 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
             print("ERROR:", repr(e))
             traceback.print_exc()
             raise
+    # ═══════════════════════════════════════════════════════════════════════════
+    #ADVISORY TYPES   
+    # ═══════════════════════════════════════════════════════════════════════════
+    @mcp.tool(
+    name="get_waterpoint_seasonal_outlook",
+    description="Use this tool when the user asks about the seasonal waterpoint outlook, future water availability, "
+    "expected water conditions, rainfall outlook, likely waterpoint status in coming months, "
+    "or requests recommendations based on seasonal rainfall forecasts for a specific waterpoint. "
+        )
+    async def get_waterpoint_seasonal_outlook(
+    waterpoint_name: str,
+    language: str = "en",
+) -> str:
+        status_response= await get_status_core(waterpoint_name, language)
+        if isinstance(status_response, str):
+            return status_response
+
+        advisory, resolved_name = status_response
+        if not advisory:
+            return str(resolved_name or "")
+        if resolved_name and '{"tell_user":' in str(resolved_name):
+            return str(resolved_name)
+
+        advisory_status = str(advisory[0].wp_status)
+        data, waterpoint_name_db = await get_seasonal_forecast_core(resolved_name or waterpoint_name)
+
+        if data is None:
+            return waterpoint_name_db or ""
+
+        return ctx.seasonal_outlook_summary(
+            seasonal=data,
+            status=advisory_status,
+            waterpoint_name=waterpoint_name_db,
+        )
     @mcp.tool(name="get_waterpoint_status_in_district",
         description=(
                     "Get waterpoints in a district filtered by status. Use this tool"
@@ -311,66 +403,69 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
         else:
             return json.dumps ({"tell_user": "the districts may not be found in the system"}
             )
-    @mcp.tool(name="get_waterpoint_statistics_by_zone",
-            description="Retrieves a zone-level statistical summary of waterpoint conditions (counts for GOOD, ALERT, WATCH, and NEAR DRY statuses) for a specified geographic zone. Use this tool when the user asks for a summary of waterpoint conditions in a zone, including counts of waterpoints in each status category. This tool provides an overview of the current state of waterpoints within the selected zone, helping to identify areas with potential water scarcity or stress.")
-    async def get_waterpoint_statistics_by_zone(zone_name: str, status: List[str] = ["GOOD","ALERT","WATCH","NEAR DRY"]) -> str:
-        # if isinstance(status, str):
-        #     status = [status]
-        logger.info(f"Executing get_waterpoint_statistics_by_zone for zone: {zone_name} with status: {status}")
-        # Clean the status call        
-        cleaned_status = []
-        for s in status:
-            parsed = parse_waterpoint_status(s)
-            if isinstance(parsed, list):
-                cleaned_status.extend(parsed)
-            else:
-                cleaned_status.append(parsed)
+    
+    # @mcp.tool(name="get_waterpoint_statistics_by_zone",
+    #         description="Retrieves a zone-level statistical summary of waterpoint conditions (counts for GOOD, ALERT, WATCH, and NEAR DRY statuses) for a specified geographic zone. Use this tool when the user asks for a summary of waterpoint conditions in a zone, including counts of waterpoints in each status category. This tool provides an overview of the current state of waterpoints within the selected zone, helping to identify areas with potential water scarcity or stress.")
+    # async def get_waterpoint_statistics_by_zone(zone_name: str, status: List[str] = ["GOOD","ALERT","WATCH","NEAR DRY"]) -> str:
+    #     # if isinstance(status, str):
+    #     #     status = [status]
+    #     logger.info(f"Executing get_waterpoint_statistics_by_zone for zone: {zone_name} with status: {status}")
+    #     # Clean the status call        
+    #     cleaned_status = []
+    #     for s in status:
+    #         parsed = parse_waterpoint_status(s)
+    #         if isinstance(parsed, list):
+    #             cleaned_status.extend(parsed)
+    #         else:
+    #             cleaned_status.append(parsed)
         
-        # Normalize cleaned_status items to uppercase
-        cleaned_status = [str(s).upper() for s in cleaned_status]
+    #     # Normalize cleaned_status items to uppercase
+    #     cleaned_status = [str(s).upper() for s in cleaned_status]
 
-        wp_in_zone = await get_waterpoints_by_zone(zone_name)
-        if not wp_in_zone:
-            return json.dumps({"tell_user": f"Could not find a Zone named '{zone_name}' in the database. Please check the spelling and try again."})
+    #     wp_in_zone = await get_waterpoints_by_zone(zone_name)
+    #     if not wp_in_zone:
+    #         return json.dumps({"tell_user": f"Could not find a Zone named '{zone_name}' in the database. Please check the spelling and try again."})
         
-        # Extract waterpoint names and their corresponding districts
-        waterpoints = re.findall(r'Waterpoint Name:\s*([^\n]+)', wp_in_zone)
-        districts = re.findall(r'District:\s*([^\n]+)', wp_in_zone)
-        waterpoints = [wp.strip() for wp in waterpoints]
-        districts = [d.strip() for d in districts]
+    #     # Extract waterpoint names and their corresponding districts
+    #     waterpoints = re.findall(r'Waterpoint Name:\s*([^\n]+)', wp_in_zone)
+    #     districts = re.findall(r'District:\s*([^\n]+)', wp_in_zone)
+    #     waterpoints = [wp.strip() for wp in waterpoints]
+    #     districts = [d.strip() for d in districts]
         
-        # Create a mapping of waterpoint to district
-        waterpoint_district_map = dict(zip(waterpoints, districts))
+    #     # Create a mapping of waterpoint to district
+    #     waterpoint_district_map = dict(zip(waterpoints, districts))
         
-        wp_status_in_district = []
-        available_status = []
+    #     wp_status_in_district = []
+    #     available_status = []
         
-        for waterpoint in waterpoints:
-            waterpoint_status = await get_waterpoint_status(waterpoint)
-            if not waterpoint_status:
-                continue
+    #     for waterpoint in waterpoints:
+    #         waterpoint_status = await get_waterpoint_status(waterpoint)
+    #         if not waterpoint_status:
+    #             continue
 
-            waterpoint_status = str(waterpoint_status)
-            status_match = re.findall(r'Status:\s*([^\n]+)', waterpoint_status, flags=re.IGNORECASE)
+    #         waterpoint_status = str(waterpoint_status)
+    #         status_match = re.findall(r'Status:\s*([^\n]+)', waterpoint_status, flags=re.IGNORECASE)
 
-            if not status_match:
-                continue
+    #         if not status_match:
+    #             continue
 
-            current_status = status_match[0].strip().upper()
-            district = waterpoint_district_map.get(waterpoint, "Unknown")
+    #         current_status = status_match[0].strip().upper()
+    #         district = waterpoint_district_map.get(waterpoint, "Unknown")
 
-            if current_status in cleaned_status:
-                wp_status_in_district.append({"district": district, "waterpoint": waterpoint, "status": current_status})
-            else:
-                available_status.append({"district": district, "waterpoint": waterpoint, "status": current_status})
+    #         if current_status in cleaned_status:
+    #             wp_status_in_district.append({"district": district, "waterpoint": waterpoint, "status": current_status})
+    #         else:
+    #             available_status.append({"district": district, "waterpoint": waterpoint, "status": current_status})
         
-        if wp_status_in_district:             
-            return json.dumps(wp_status_in_district, indent=2)
-        else:
-            available_status.insert(0, {"tell_user": f"No waterpoints found with status '{', '.join(cleaned_status)}'. Available statuses shown below."})
-            return json.dumps(available_status, indent=2)
+    #     if wp_status_in_district:             
+    #         return json.dumps(wp_status_in_district, indent=2)
+    #     else:
+    #         available_status.insert(0, {"tell_user": f"No waterpoints found with status '{', '.join(cleaned_status)}'. Available statuses shown below."})
+    #         return json.dumps(available_status, indent=2)
 
-    #Spatial & Proximity Queries   
+    # ═══════════════════════════════════════════════════════════════════════════
+    #SPATIAL & PROXIMITY   
+    # ═══════════════════════════════════════════════════════════════════════════
     @mcp.tool(name="get_nearby_waterpoints",
     description = "Find waterpoints near a specified waterpoint. "
         "The search radius is optional and defaults to 40 km when not specified by the user.")
@@ -378,9 +473,12 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
         wp_data = await client.get_waterpoints() #model list data
 
         dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
-        matched_dicts = parse_name(dict_data, waterpoint_name)
-        if not matched_dicts:
-            return ctx.t("no_waterpoint", waterpoint= waterpoint_name)
+        parsed = parse_name(dict_data, waterpoint_name)
+        if parsed["status"] == "not_found":
+            return ctx.t("no_waterpoint", waterpoint=waterpoint_name)
+        if parsed["status"] == "ambiguous":
+            return f'{{"tell_user": "{parsed["prompt"]}"}}'
+        matched_dicts = parsed["matches"]
         coords_rad = np.radians([[item["lon"], item["lat"]] for item in dict_data])
         target_rad = np.radians([[item["lon"], item["lat"]] for item in matched_dicts][0])
         matched_waterpoint_name = matched_dicts[0]["name"]
@@ -448,9 +546,3 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
 
         summary = {"tell_user": f"Waterpoints matching status '{status.upper()}' found: {len(matched_waterpoints)}"}
         return json.dumps([summary] + matched_waterpoints, indent=2)
-    @mcp.tool(
-        name="dummy_tool",
-        description="Dummy tool for testing MCP execution"
-    )
-    async def dummy_tool() -> str:
-        return "dummy tool executed successfully"
