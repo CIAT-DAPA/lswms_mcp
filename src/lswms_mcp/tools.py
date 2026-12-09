@@ -206,7 +206,7 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
 
     @mcp.tool(name="get_seasonal_climatology_summary",
               description = "Provides a historical climatology summary for a specified waterpoint, including long-term seasonal averages, minimums, and maximums for rainfall and water levels during the major rainy seasons."
-              "Use this tool when the user asks for a climatology summary, historical rainfall and water level averages, or seasonal trends for a specific waterpoint.")
+              "Use this tool when the user asks for a seasonalclimatology summary, seasonal historical rainfall and water level averages, or seasonal trends for a specific waterpoint.")
     async def get_seasonal_climatology_summary(waterpoint_name:str)->dict:
         wp_data = await client.get_waterpoints()
         dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
@@ -221,7 +221,7 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
         return ctx.seasonal_climatology_summary(daily_data,waterpoint_name=matched_dicts[0]['name'])       
         # return daily_data_dict
     @mcp.tool(name="get_monthly_climatology_summary",
-              description = "Provide a historical monthly climatology summary for a specified waterpoint, including long-term averages, minimums, and maximums for rainfall and water levels.")
+              description = "Provide a historical monthly climatology summary for a specified waterpoint, including long-term averages, minimums, and maximums for rainfall and water levels. Use this tool when the user asks for a monthly climatology summary, historical rainfall and water level averages, or monthly trends for a specific waterpoint.")
     async def get_monthly_climatology_summary(waterpoint_name:str)->dict:
         wp_data = await client.get_waterpoints()
         dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
@@ -336,14 +336,12 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
             # Normalize cleaned_status items to uppercase for consistent comparison
         cleaned_status = [str(s).upper() for s in cleaned_status]
         
-
         wp_in_districts = await get_waterpoints_by_district(district_name)
         if not wp_in_districts:
             return json.dumps({"tell_user": f"Could not find a district named '{district_name}' in the database."})
         waterpoints = re.findall(r'Waterpoint Name:\s*([^\n]+)', wp_in_districts)
         kebeles = re.findall(r'Kebel:\s*([^\n]+)', wp_in_districts)
 
-        
         waterpoints = [wp.strip() for wp in waterpoints]
         kebeles = [d.strip() for d in kebeles]
         waterpoint_kebele_map = dict(zip(waterpoints, kebeles))
@@ -370,7 +368,7 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
             kebele_ = waterpoint_kebele_map.get(waterpoint)
             if current_status in cleaned_status:
                 wp_status_in_district.append({"waterpoint": waterpoint, "kebele": kebele_, "status": current_status })
-            # else:
+            # else: #removes the else to avoid returning waterpoints that are not requested
             #     available_status.append({"waterpoint": waterpoint, "status": current_status})
         if wp_status_in_district:  
             response_data = {
@@ -403,7 +401,7 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
         else:
             return json.dumps ({"tell_user": "the districts may not be found in the system"}
             )
-    
+    #this tool is commented out because it was not working and needs to be fixed specifically calling the api mulitple times.
     # @mcp.tool(name="get_waterpoint_statistics_by_zone",
     #         description="Retrieves a zone-level statistical summary of waterpoint conditions (counts for GOOD, ALERT, WATCH, and NEAR DRY statuses) for a specified geographic zone. Use this tool when the user asks for a summary of waterpoint conditions in a zone, including counts of waterpoints in each status category. This tool provides an overview of the current state of waterpoints within the selected zone, helping to identify areas with potential water scarcity or stress.")
     # async def get_waterpoint_statistics_by_zone(zone_name: str, status: List[str] = ["GOOD","ALERT","WATCH","NEAR DRY"]) -> str:
