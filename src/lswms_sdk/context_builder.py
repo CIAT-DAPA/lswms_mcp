@@ -14,7 +14,7 @@ from statistics import mean
 from lswms_sdk.lswms_models import (
     Adm2,Adm3,Advisory,Monitored,Waterpoints,SubseasonalForecast,SeasonalForecast
 )
-MONTHS_EN = ["Jan","Feb","Mar","Apr","May","Jun",
+MONTHS_EN_SHORT = ["Jan","Feb","Mar","Apr","May","Jun",
              "Jul","Aug","Sep","Oct","Nov","Dec"]
 THRESHOLD = 0.15  # 15 percentage points for forecast advisory
 _DATE_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%d-%m-%Y", "%d/%m/%Y", "%Y%m%d")
@@ -80,16 +80,16 @@ TEXT:dict[str,dict[str,str|list[str]]] = {"en": {
         "lon" : "Longitude",     
         "coordinates": "Coordinates",
         "no_zone" : "Not Found  a zone named {zone_name} in the platform",
-        "districts_title" : "Spatial Distribution of Waterpoints across districts in {zone_name} Zone",
+        "districts_title" : "Spatial Distribution of Waterpoints Across Districts in {zone_name} Zone",
         "zone_title" : "Zone: {zone_name} has waterpoints.",
         "no_districts" : "Not Found  a district named {district_name} in the platform",
         "no_waterpoint" : "Not Found  a waterpoint named {waterpoint} in the platform",   
         "no_current_data": "No recent monitoring data was found.",
         "no_measure_data": "No measurement data available for the selected period.",
         "seasonal_outlook_title": "Seasonal Outlook for waterpoint {waterpoint}",
-        "subseasonal_title": "Subseasonal forecast for waterpoint {waterpoint}",
-        "seasonal_title": "Sasonal forecast for waterpoint {waterpoint}",
-        "profile_title" :"{waterpoint} Waterpoint profile",
+        "subseasonal_title": "Subseasonal Forecast for  {waterpoint} Waterpoint",
+        "seasonal_title": "Seasonal Forecast for waterpoint {waterpoint}",
+        "profile_title" :"{waterpoint} Waterpoint Profile",
         "agriculture context livestock":"Livestock Population by Species",
         "measure":"Rainfall Outlook",
         "lower":"Below Normal",
@@ -596,9 +596,7 @@ class ContextBuilder:
     ) -> str:
         # ... build `data` exactly as before (measure -> (year,month) -> day -> [vals])
         # (unchanged – copy from the previous version)
-        from collections import defaultdict
-        from statistics import mean
-        from datetime import date, datetime
+
 
         if not daily:
             return self.t("no_waterpoint", waterpoint=waterpoint_name)
@@ -670,7 +668,7 @@ class ContextBuilder:
             lines.append(f"\n  {measure} ({kind} per month):")
 
             # header: month names
-            header = [MONTHS_EN[m-1] for m in months]
+            header = [MONTHS_EN_SHORT[m-1] for m in months]
             lines.append(_fmt_row("", header))
 
             # clim
@@ -688,11 +686,7 @@ class ContextBuilder:
                 "max",
                 [f"{per_month[m]['max']:.2f}" for m in months],
             ))
-            # # n (years covered)
-            # lines.append(_fmt_row(
-            #     "n",
-            #     [f"{per_month[m]['n']}" for m in months],
-            # ))
+
 
         return "\n".join(lines)
 
@@ -750,8 +744,6 @@ class ContextBuilder:
     #             if i == "name":
     #                 parts.append(f"Yes, Waterpoints are present in {j.capitalize()} zone")
     #     return "\n".join(parts)
-    # def waterpoint_statistics_zone_summary(self, waterpoints_dict: list[Waterpoints], Zone_name: str) -> str:
-
     def waterpoints_in_zone_summary(self, waterpoints_dict: list[Waterpoints], Zone_name: str) -> str:
         if not waterpoints_dict:
             return self.t("no_zone", Zone_name=Zone_name)
