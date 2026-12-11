@@ -255,25 +255,17 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
     @mcp.tool(name="get_waterpoint_status",
               description="Retrieves the current waterpoint status and associated advisory of a waterpoint based on its name")
     async def get_waterpoint_status(waterpoint_name:str,language:str="en",)->str:
-        try:
-            print(f"Executing {waterpoint_name}")
-            wp_data = await client.get_waterpoints()
-            dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
-            parsed = parse_name(dict_data, waterpoint_name)
-            if parsed["status"] == "not_found":
-                return ctx.t("no_waterpoint", waterpoint=waterpoint_name)
-            if parsed["status"] == "ambiguous":
-                return f'{{"tell_user": "{parsed["prompt"]}"}}'
-            matched_dicts = parsed["matches"]
-            advisory_data = await client.get_waterpoint_status(matched_dicts[0]["id"])
-            waterpoint_name_db = matched_dicts[0]['name']
-            #TODO return with the context builder with STATUS and ADVISORY contexts
+        status_response= await get_status_core(waterpoint_name, language)
+        if isinstance(status_response, str): #this will return a string not found or ambiguous message 
+            return status_response
+        advisory, resolved_name = status_response
+        if not advisory:
+            return "" #the context builder will handle the empty response 
+        if resolved_name and '{"tell_user":' in str(resolved_name):
+            return str(resolved_name)
             # return type(advisory_data)
-            return ctx.advisory_summary(advisory=advisory_data,waterpoint_name = waterpoint_name_db) 
-        except Exception as e:
-            print("ERROR:", repr(e))
-            traceback.print_exc()
-            raise
+        return ctx.advisory_summary(advisory=advisory,waterpoint_name = resolved_name) 
+
     # ═══════════════════════════════════════════════════════════════════════════
     #ADVISORY TYPES   
     # ═══════════════════════════════════════════════════════════════════════════
@@ -351,7 +343,7 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
         available_status = []
 
         for waterpoint in waterpoints:
-
+            #will change it to get_status_core where it minimize the regex 
             waterpoint_status = await get_waterpoint_status(waterpoint)
 
             if not waterpoint_status:
@@ -368,7 +360,7 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
             kebele_ = waterpoint_kebele_map.get(waterpoint)
             if current_status in cleaned_status:
                 wp_status_in_district.append({"waterpoint": waterpoint, "kebele": kebele_, "status": current_status })
-            # else: #removes the else to avoid returning waterpoints that are not requested
+            # else: #removed the else to avoid returning waterpoints that are not requested
             #     available_status.append({"waterpoint": waterpoint, "status": current_status})
         if wp_status_in_district:  
             response_data = {
@@ -466,8 +458,8 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
     # ═══════════════════════════════════════════════════════════════════════════
     @mcp.tool(name="get_nearby_waterpoints",
     description = "Find waterpoints near a specified waterpoint. "
-        "The search radius is optional and defaults to 40 km when not specified by the user.")
-    async def get_nearby_waterpoints(waterpoint_name:str, radius_km: float=40.0) -> str:
+        "The search radius is optional and defaults to 60 km when not specified by the user.")
+    async def get_nearby_waterpoints(waterpoint_name:str, radius_km: float=60.0) -> str:
         wp_data = await client.get_waterpoints() #model list data
 
         dict_data = [item.model_dump() if hasattr(item, "model_dump") else item for item in wp_data]
@@ -511,19 +503,29 @@ def register_tools(mcp, client: WaterpointClient, ctx: ContextBuilder) -> None:
     @mcp.tool(
         name="get_nearby_waterpoints_with_status",
         description= "Find waterpoints near a specified waterpoint that match a given status "
-        "(GOOD, WATCH, ALERT, or DRY). The search radius is optional and defaults to 40 km when not specified."
+        "(GOOD, WATCH, ALERT, or DRY). The search radius is optional and defaults to 60 km when not specified."
     )
-    async def get_nearby_waterpoints_with_status(waterpoint_name: str, status:str, radius_km: float=40.0) -> str:
+    async def get_nearby_waterpoints_with_status(waterpoint_name: str, status:str, radius_km: float=60.0) -> str:
         nearby_waterpoints = await get_nearby_waterpoints(waterpoint_name, radius_km)
         if not nearby_waterpoints:
             return json.dumps({"tell_user": f"No nearby waterpoints found within {radius_km} km of {waterpoint_name}."})
         if isinstance(nearby_waterpoints, str):
-            nearby_waterpoints = json.loads(nearby_waterpoints)
+            try:
+                nearby_waterpoints = json.loads(nearby_waterpoints)
+            except json.JSONDecodeError:
+                return json.dumps({"tell_user": nearby_waterpoints})
+        if isinstance(nearby_waterpoints, dict):
+            if "tell_user" in nearby_waterpoints and not isinstance(nearby_waterpoints.get("waterpoints"), list):
+                return json.dumps(nearby_waterpoints)
+            nearby_waterpoints = nearby_waterpoints.get("waterpoints") or nearby_waterpoints.get("results") or [nearby_waterpoints]
 
         wanted = status.strip().lower()
         matched_waterpoints = []
-
         for item in nearby_waterpoints:
+            if isinstance(item, str):
+                item = {"name": item}
+            elif not isinstance(item, dict):
+                continue
             name = item.get("name")
             if not name:
                 continue
